@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My LLM</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:480px;margin:12vh auto;padding:0 20px;text-align:center;color:#222;background:#fafafa}
+  @media (prefers-color-scheme:dark){body{color:#eee;background:#111}}
+  #open{display:inline-block;margin-top:20px;padding:12px 24px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600}
+  #t{opacity:.6;font-size:.9em}
+</style>
+</head>
+<body>
+<h2>My LLM</h2>
+<p id="status">Checking…</p>
+<p id="t"></p>
+<a id="open" href="https://alienable-mating-jackal.ngrok-free.dev" hidden>Open chat</a>
+<script>
+const API = "https://kaggle-wake.vercel.app/api/wake";
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Read the key from ?key=..., remember it, then hide it from the address bar
+let KEY = new URLSearchParams(location.search).get("key");
+try {
+  if (KEY) localStorage.setItem("wakekey", KEY);
+  else KEY = localStorage.getItem("wakekey");
+} catch (e) {}
+if (location.search) history.replaceState(null, "", location.pathname);
+
+async function call(start) {
+  const r = await fetch(`${API}?key=${encodeURIComponent(KEY)}${start ? "&start=1" : ""}`);
+  return r.json();
+}
+
+async function run() {
+  if (!KEY) { $("status").textContent = "Missing access key. Open this page once with ?key=YOUR_KEY"; return; }
+  const t0 = Date.now();
+  try {
+    let d = await call(true);                       // first call may start Kaggle
+    while (d.state !== "up") {
+      if (d.state === "unauthorized") { $("status").textContent = "Wrong access key."; return; }
+      if (d.state === "error") { $("status").textContent = "Could not start Kaggle (GitHub returned " + d.status + ")."; return; }
+      if (Date.now() - t0 > 15 * 60 * 1000) { $("status").textContent = "Timed out. Check the run on Kaggle."; return; }
+      $("status").textContent = "Starting the model on Kaggle…";
+      $("t").textContent = Math.floor((Date.now() - t0) / 1000) + " s (usually 3–6 min)";
+      await sleep(10000);
+      d = await call(false);                        // later calls only check
+    }
+    $("status").textContent = "Ready.";
+    $("t").textContent = "";
+    $("open").hidden = false;
+  } catch (e) {
+    $("status").textContent = "Network error: " + e.message;
+  }
+}
+run();
+</script>
+</body>
+</html>
