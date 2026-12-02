@@ -7,56 +7,91 @@
 <style>
   body{font-family:system-ui,sans-serif;max-width:480px;margin:12vh auto;padding:0 20px;text-align:center;color:#222;background:#fafafa}
   @media (prefers-color-scheme:dark){body{color:#eee;background:#111}}
-  #open{display:inline-block;margin-top:20px;padding:12px 24px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600}
-  #t{opacity:.6;font-size:.9em}
+  input[type=password]{width:100%;box-sizing:border-box;padding:12px 14px;font-size:1em;border-radius:8px;border:1px solid #888;background:transparent;color:inherit}
+  label{display:block;margin-top:10px;font-size:.85em;opacity:.7}
+  #status{min-height:1.4em;margin-top:20px}
+  #t{opacity:.6;font-size:.9em;min-height:1.2em}
+  #open{display:inline-block;margin-top:16px;padding:12px 24px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600}
   #open[hidden]{display:none}
 </style>
 </head>
 <body>
 <h2>My LLM</h2>
-<p id="status">Checking…</p>
+
+<form id="f" autocomplete="off">
+  <input id="key" type="password" placeholder="Access key, then press Enter" autofocus>
+  <label><input id="remember" type="checkbox"> Remember on this device</label>
+</form>
+
+<p id="status"></p>
 <p id="t"></p>
-<a id="open" href="https://alienable-mating-jackal.ngrok-free.dev" hidden>Open chat</a>
+<a id="open" href="https://alienable-mating-jackal.ngrok-free.dev" target="_blank" rel="noopener" hidden>Open chat</a>
+
 <script>
 const API = "https://kaggle-wake.vercel.app/api/wake";
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const STORE = "kaggle_chat_key_v2";
 
-// Read the key from ?key=..., remember it, then hide it from the address bar
-let KEY = new URLSearchParams(location.search).get("key");
+// Remove the key saved by the older version of this page
+try { localStorage.removeItem("wakekey"); } catch (e) {}
+
+// Prefill only if the user chose "Remember" earlier (they still have to press Enter)
 try {
-  if (KEY) localStorage.setItem("wakekey", KEY);
-  else KEY = localStorage.getItem("wakekey");
+  const saved = localStorage.getItem(STORE);
+  if (saved) { $("key").value = saved; $("remember").checked = true; }
 } catch (e) {}
-if (location.search) history.replaceState(null, "", location.pathname);
 
-async function call(start) {
-  const r = await fetch(`${API}?key=${encodeURIComponent(KEY)}${start ? "&start=1" : ""}`);
+async function call(key, start) {
+  const r = await fetch(`${API}?key=${encodeURIComponent(key)}${start ? "&start=1" : ""}`);
   return r.json();
 }
 
-async function run() {
-  if (!KEY) { $("status").textContent = "Missing access key. Open this page once with ?key=YOUR_KEY"; return; }
-  const t0 = Date.now();
+let busy = false;
+
+$("f").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (busy) return;
+  const key = $("key").value.trim();
+  if (!key) return;
+
+  busy = true;
+  $("key").disabled = true;
+  $("open").hidden = true;
+  $("t").textContent = "";
+  $("status").textContent = "Contacting the server…";
+
   try {
-    let d = await call(true);                       // first call may start Kaggle
+    const t0 = Date.now();
+    let d = await call(key, true);               // this call may start Kaggle
+    if (d.state === "unauthorized") { $("status").textContent = "Wrong access key."; return; }
+
+    // Key accepted: remember or forget it
+    try {
+      if ($("remember").checked) localStorage.setItem(STORE, key);
+      else localStorage.removeItem(STORE);
+    } catch (e) {}
+
     while (d.state !== "up") {
-      if (d.state === "unauthorized") { $("status").textContent = "Wrong access key."; return; }
       if (d.state === "error") { $("status").textContent = "Could not start Kaggle (GitHub returned " + d.status + ")."; return; }
       if (Date.now() - t0 > 15 * 60 * 1000) { $("status").textContent = "Timed out. Check the run on Kaggle."; return; }
       $("status").textContent = "Starting the model on Kaggle…";
       $("t").textContent = Math.floor((Date.now() - t0) / 1000) + " s (usually 3–6 min)";
       await sleep(10000);
-      d = await call(false);                        // later calls only check
+      d = await call(key, false);                // later calls only check the status
+      if (d.state === "unauthorized") { $("status").textContent = "Wrong access key."; return; }
     }
+
     $("status").textContent = "Ready.";
     $("t").textContent = "";
     $("open").hidden = false;
-  } catch (e) {
-    $("status").textContent = "Network error: " + e.message;
+  } catch (err) {
+    $("status").textContent = "Network error: " + err.message;
+  } finally {
+    busy = false;
+    $("key").disabled = false;
   }
-}
-run();
+});
 </script>
 </body>
 </html>
